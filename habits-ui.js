@@ -3,7 +3,8 @@
 import { addDays, mondayOf, isValidDate, parseDate } from './logic.js';
 import {
   HABIT_TYPES, TYPE_LABEL, HABIT_PALETTE, DEFAULT_TARGETS, goalYear, abstainStats, limitStats,
-  frequencyStats, rateStats, nightResult, parseHealthPayload, applyHealth, yearsDays, hoursText
+  frequencyStats, rateStats, nightResult, parseHealthPayload, applyHealth, yearsDays, hoursText,
+  TARGET_RULES, validTarget, logPreview, runsPerDay
 } from './habits.js';
 import { PALETTE } from './logic.js';
 
@@ -29,8 +30,9 @@ export function initHabits(ctx) {
   const habits = () => (Array.isArray(st().habits) ? st().habits : []);
   const logsFor = (id) => (st().habitLogs || []).filter((l) => l.habitId === id);
   const habitById = (id) => habits().find((h) => h.id === id);
-  const target = (h) => Object.assign({}, DEFAULT_TARGETS[h.type] || {}, h.target || {});
+  const target = (h) => ({ ...DEFAULT_TARGETS[h.type], ...h.target });
   const gy = () => goalYear(st().goalYearStart, today());
+  const canQuickLog = (h) => h.type === 'frequency' && !logsFor(h.id).some((l) => l.date === today() && l.source !== 'health');
   const runHabit = () => habits().find((h) => h.type === 'frequency') || null;
   function ensureLists() {
     const s = st();
@@ -77,14 +79,19 @@ export function initHabits(ctx) {
     if (h.type === 'limit') {
       const s = limitStats(dates, t, tg);
       const ctx = 'Last 12 months' + (s.since != null ? ' · ' + s.since + 'd since' : '') + (s.nextFree ? ' · frees up ' + dayMonth(s.nextFree) : '');
-      return { ok: s.ok, num: String(s.used), unit: 'of ' + s.max + '<br>used', ctx, gauge: gauge({ segs: { n: Math.min(Math.max(s.max, 1), 8), on: Math.min(s.used, Math.max(s.max, 1)) } }), dcap: '12 months' };
+      return { ok: s.ok, num: String(s.used), unit: 'of ' + s.max + '<br>used', ctx, gauge: s.max > 8 ? gauge({ frac: s.used / s.max }) : gauge({ segs: { n: Math.max(s.max, 1), on: s.used } }), dcap: '12 months' };
     }
     if (h.type === 'frequency') {
       const s = frequencyStats(logsFor(h.id), t, g, tg);
       if (!g || g.before) return { ok: null, num: String(s.thisWeek), unit: 'of ' + s.perWeek + '<br>this week', ctx: g ? 'Goal year starts ' + dayMonth(g.start) : 'Set the goal-year start in settings', gauge: gauge({}), dcap: 'weeks of 52', more: true };
+      if (!s.weeksCounted) return {
+        ok: null, num: String(s.thisWeek), unit: 'of ' + s.perWeek + '<br>this week',
+        ctx: 'Goal of ' + s.weeksPerYear + ' of 52 weeks',
+        gauge: gauge({ frac: s.thisWeek / s.perWeek }), dcap: 'this week', more: true
+      };
       return {
         ok: s.ok, num: String(s.weeksHit), unit: 'of ' + s.weeksCounted + '<br>weeks hit',
-        ctx: s.thisWeek + ' of ' + s.perWeek + ' this week · pace needs ' + s.paceNeed,
+        ctx: s.thisWeek + ' of ' + s.perWeek + ' this week' + (s.paceNeed ? ' · Pace target ' + s.paceNeed + (s.paceNeed === 1 ? ' week' : ' weeks') : ''),
         gauge: gauge({ frac: s.weeksHit / 52, ticks: [{ f: s.weeksPerYear / 52, color: INK }, { f: s.paceNeed / 52, color: NEEDLE, w: 4 }] }),
         dcap: 'weeks of 52', more: true
       };
@@ -94,10 +101,12 @@ export function initHabits(ctx) {
     const parts = ['Last night ' + last];
     if (s.d30 != null) parts.push('30 days ' + s.d30 + '%');
     if (g && !g.before && s.nodata) parts.push(s.nodata + ' no data');
+    const floor = tg.ratePct > 70 ? 70 : 0;
+    const scale = (pct) => (pct - floor) / (100 - floor);
     return {
       ok: s.ok, num: s.pct == null ? '–' : s.pct + '%', unit: 'of nights<br>' + tg.minHours + 'h+', ctx: parts.join(' · '),
-      gauge: gauge({ frac: s.pct == null ? 0 : (s.pct - 70) / 30, ticks: [{ f: (tg.ratePct - 70) / 30, color: INK }] }),
-      dcap: '70 to 100%'
+      gauge: gauge({ frac: s.pct == null ? 0 : scale(s.pct), ticks: [{ f: scale(tg.ratePct), color: INK }] }),
+      dcap: floor + ' to 100%'
     };
   }
 
@@ -107,21 +116,30 @@ export function initHabits(ctx) {
     const g = gy(), t = today();
     $('headDate').textContent = (g && !g.before ? 'Wk ' + (g.weekIndex + 1) + ' · ' : '') + wdDayMonth(t);
     if (!list.length) {
-      habitsEl.innerHTML = '<div class="hhidden" role="button" tabindex="0" data-setup="1"><span class="hlabel">Habits</span><span>None yet · set up in settings</span></div>';
+      habitsEl.innerHTML = '<button type="button" class="hhidden" data-setup="1"><span class="hlabel">Habits</span><span>None yet · set up in settings</span></button>';
       return;
     }
     habitsEl.innerHTML = list.map((h) => {
       const name = escapeHtml(h.name);
       if (h.discreet && !revealed.has(h.id)) {
-        return '<div class="hhidden" role="button" tabindex="0" data-reveal="' + escapeHtml(h.id) + '" aria-label="' + name + ', hidden. Tap to show."><span class="hlabel">' + name + '</span><span>Hidden · tap to show</span></div>';
+        return '<button type="button" class="hhidden" data-reveal="' + escapeHtml(h.id) + '" aria-label="' + name + ', hidden. Tap to show."><span class="hlabel">' + name + '</span><span>Hidden · tap to show</span></button>';
       }
       const m = model(h);
       const tag = m.ok == null ? '' : '<span class="htag">' + (m.ok ? 'On track' : 'Behind') + '</span>';
-      const more = m.more ? '<button type="button" class="hmore" data-more="' + escapeHtml(h.id) + '" aria-label="' + name + ': history and earlier days">&hellip;</button>' : '';
-      return '<div class="hcard" role="button" tabindex="0" data-habit="' + escapeHtml(h.id) + '" style="background:' + h.color + '" aria-label="' + name + '">' +
+      const quick = canQuickLog(h);
+      const action = quick ? 'Log a run today' : 'Open details';
+      const label = [h.name, m.num, m.unit.replace('<br>', ' '), m.ctx,
+        m.ok == null ? '' : m.ok ? 'On track' : 'Behind', action].filter(Boolean).join(', ');
+      const more = m.more ? '<button type="button" class="hmore" data-more="' + escapeHtml(h.id) + '" aria-label="' + name + ' history and earlier days">History</button>' : '';
+      const cue = m.more ? '<span class="hcue">' + (quick ? 'Tap to log run' : 'Logged today') + '</span>' : '';
+      const duration = m.num.includes('y');
+      const long = duration ? ' duration' : m.num.length >= 5 ? ' precise' : m.num.length >= 4 ? ' compact' : '';
+      const context = m.ctx.split(' · ').map(escapeHtml).join('<br>');
+      return '<div class="hcard" style="background:' + h.color + '">' +
+        '<button type="button" class="hopen" data-habit="' + escapeHtml(h.id) + '" aria-label="' + escapeHtml(label) + '"></button>' +
         '<div class="htop"><span class="hlabel">' + name + '</span><span class="hright">' + more + tag + '</span></div>' +
-        '<div class="hbody"><div class="hleft"><div class="hnum">' + m.num + '<small>' + m.unit + '</small></div><div class="hctx">' + m.ctx + '</div></div>' +
-        '<div class="hdial">' + m.gauge + '<div class="hdcap">' + m.dcap + '</div></div></div></div>';
+        '<div class="hbody"><div class="hleft"><div class="hnum' + long + '">' + m.num + '<small>' + (duration ? m.unit.replace('<br>', ' ') : m.unit) + '</small></div><div class="hctx">' + context + '</div></div>' +
+        '<div class="hdial">' + m.gauge + '<div class="hdcap">' + (cue || m.dcap) + '</div></div></div></div>';
     }).join('');
   }
 
@@ -132,34 +150,31 @@ export function initHabits(ctx) {
     const h = habitById(el.dataset.habit);
     if (!h) return;
     // One tap logs a run, once: a second tap the same day opens the sheet, where a real second run can be added.
-    const t = today();
-    if (h.type === 'frequency' && !logsFor(h.id).some((l) => l.date === t && l.source !== 'health')) logRun(h, t);
+    if (canQuickLog(h)) logRun(h, today());
     else openSheet(h.id, 'main');
   }
   habitsEl.addEventListener('click', (e) => {
     const el = e.target.closest('[data-more]') || e.target.closest('[data-reveal],[data-habit],[data-setup]');
     if (el) { e.stopPropagation(); activate(el); }
   });
-  habitsEl.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    if (e.target.closest('button')) return;
-    const el = e.target.closest('[data-reveal],[data-habit],[data-setup]');
-    if (el) { e.preventDefault(); activate(el); }
-  });
 
   /* ---------- logging ---------- */
-  function addLog(h, date, extra) {
+  function addLog(h, date) {
     ensureLists();
-    const snap = snapState();
-    st().habitLogs.push(Object.assign({ id: genId(), habitId: h.id, date, source: 'manual' }, extra || {}));
-    return snap;
+    const id = genId();
+    st().habitLogs.push({ id, habitId: h.id, date, source: 'manual' });
+    return { kind: 'addedLog', id };
   }
   function logRun(h, date) {
     const snap = addLog(h, date);
     commit('Run logged ' + (date === today() ? 'for today' : wdDayMonth(date)), snap);
   }
   function removeLog(id) {
+    const log = st().habitLogs.find((l) => l.id === id);
+    if (!log) return;
     const snap = snapState();
+    const h = habitById(log.habitId);
+    if (h && log.source === 'health' && log.ext) h.ignoredRuns = [...(h.ignoredRuns || []), log.ext];
     st().habitLogs = st().habitLogs.filter((l) => l.id !== id);
     commit('Removed', snap);
   }
@@ -169,7 +184,7 @@ export function initHabits(ctx) {
     sheetFor = id; sheetStep = step || 'main';
     renderSheet();
     overlay.classList.add('show'); sheet.classList.add('show');
-    const first = sheet.querySelector('button'); if (first) first.focus({ preventScroll: true });
+    sheet.scrollTop = 0;
   }
   function closeSheet() { overlay.classList.remove('show'); sheet.classList.remove('show'); sheetFor = null; }
   overlay.addEventListener('click', closeSheet);
@@ -178,8 +193,9 @@ export function initHabits(ctx) {
   function recentList(h, n) {
     const logs = logsFor(h.id).slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, n);
     if (!logs.length) return '';
+    const min = target(h).minMinutes;
     return '<div class="label">Recent</div><div class="hlist">' + logs.map((l) =>
-      '<div class="hlistrow"><span>' + wdDayMonth(l.date) + (l.source === 'health' ? ' <em>Health' + (l.minutes ? ', ' + l.minutes + ' min' : '') + '</em>' : '') + '</span>' +
+      '<div class="hlistrow"><span>' + wdDayMonth(l.date) + (l.source === 'health' ? ' <em>Health' + (l.minutes != null ? ', ' + l.minutes + ' min' + (l.minutes < min ? ' · excluded' : '') : '') + '</em>' : '') + '</span>' +
       '<button type="button" class="textbtn danger" data-act="remove" data-id="' + escapeHtml(l.id) + '">Remove</button></div>').join('') + '</div>';
   }
   function dateField() {
@@ -196,13 +212,12 @@ export function initHabits(ctx) {
     if (h.type === 'abstain' || h.type === 'limit') {
       const verb = h.type === 'abstain' ? 'slip' : 'use';
       const dates = logsFor(h.id).map((l) => l.date);
-      const warn = h.type === 'abstain'
-        ? 'This resets the counter to 0. Your best run and % clean stay.'
-        : (() => { const s = limitStats(dates, t, target(h)); return 'That makes ' + (s.used + 1) + ' of ' + s.max + ' in the last 12 months.'; })();
+      const date = sheetStep === 'date' ? addDays(t, -1) : t;
+      const warn = logPreview(h.type, dates, date, t, g, target(h));
       if (sheetStep === 'confirm') {
         html += '<p class="sheetbody">' + warn + '</p><div class="sheetactions">' + btn('back', 'Cancel') + btn('confirm', 'Log a ' + verb, 'solid-danger') + '</div>';
       } else if (sheetStep === 'date') {
-        html += '<div class="label">Which day?</div>' + dateField() + '<p class="sheetbody">' + warn + '</p><div class="sheetactions">' + btn('back', 'Cancel') + btn('confirmdate', 'Log a ' + verb, 'solid-danger') + '</div>';
+        html += '<div class="label">Which day?</div>' + dateField() + '<p class="sheetbody" id="logPreview" aria-live="polite">' + warn + '</p><div class="sheetactions">' + btn('back', 'Cancel') + btn('confirmdate', 'Log a ' + verb, 'solid-danger') + '</div>';
       } else {
         html += '<ul class="hstats">';
         if (h.type === 'abstain') {
@@ -225,9 +240,12 @@ export function initHabits(ctx) {
         html += '<div class="label">Which day?</div>' + dateField() + '<div class="sheetactions">' + btn('back', 'Cancel') + btn('rundate', 'Log a run', 'primary') + '</div>';
       } else {
         html += '<ul class="hstats"><li><b>' + s.thisWeek + ' of ' + s.perWeek + '</b> this week</li>' +
-          (g && !g.before ? '<li>' + s.weeksHit + ' of ' + s.weeksCounted + ' weeks hit · pace needs ' + s.paceNeed + ' · goal ' + s.weeksPerYear + ' of 52</li><li>Still reachable: up to ' + s.maxPossible + '</li>' : '') + '</ul>' +
-          btn('runtoday', 'Log a run today', 'wide primary') + btn('date', 'Log a run on an earlier day', 'wide') + recentList(h, 8) +
-          '<p class="gaugekey">arc = weeks hit, white needle = pace for today, black tick = goal</p>' + btn('close', 'Close', 'wide ghost');
+          (s.weeksCounted ? '<li>' + s.weeksHit + ' of ' + s.weeksCounted + ' weeks hit · pace needs ' + s.paceNeed + ' · goal ' + s.weeksPerYear + ' of 52</li><li>Still reachable: up to ' + s.maxPossible + '</li>' : '') + '</ul>' +
+          btn('runtoday', 'Log a run today', 'wide primary') + btn('date', 'Log a run on an earlier day', 'wide') +
+          (h.discreet ? btn('hide', 'Hide again', 'wide') : '') + recentList(h, 8) +
+          (s.weeksCounted ? '<p class="gaugekey">Arc = weeks hit, white needle = pace for today, black tick = goal</p>'
+            : '<p class="gaugekey">The arc shows this week’s runs until the first week counts.</p>') +
+          btn('close', 'Close', 'wide ghost');
       }
     }
     sheetBody.innerHTML = html;
@@ -238,11 +256,17 @@ export function initHabits(ctx) {
     const minMin = Math.round(tg.minHours * 60);
     const s = rateStats(st().sleepNights || [], t, gy(), tg);
     const byDate = new Map((st().sleepNights || []).map((n) => [n.date, n]));
+    if (!h && habits().some((x) => x.type === 'rate' && x.discreet)) {
+      sheetBody.innerHTML = '<h3>Sync from Health</h3><textarea id="pasteBox" class="pastebox" placeholder="Long-press here and tap Paste"></textarea>' +
+        btn('close', 'Close', 'wide ghost');
+      return;
+    }
     let html = '<h3>' + escapeHtml(h ? h.name : 'Sleep') + '</h3><ul class="hstats">' +
       (s.pct != null ? '<li><b>' + s.pct + '%</b> of nights ' + tg.minHours + 'h+ this goal year (goal ' + tg.ratePct + '%)</li>' : '') +
       (s.d30 != null ? '<li>Last 30 days ' + s.d30 + '%</li>' : '') +
       (s.nodata ? '<li>' + s.nodata + ' nights with no data, left out of the %</li>' : '') + '</ul>' +
       btn('sync', 'Sync from Health', 'wide primary') +
+      (h?.discreet ? btn('hide', 'Hide again', 'wide') : '') +
       '<textarea id="pasteBox" class="pastebox" placeholder="Long-press here and tap Paste" hidden></textarea>' +
       '<div class="label">Last 7 nights</div><div class="hlist">';
     for (let i = 0; i < 7; i++) {
@@ -259,6 +283,15 @@ export function initHabits(ctx) {
     sheetBody.innerHTML = html;
   }
 
+  function updatePreview() {
+    const preview = $('logPreview');
+    if (!preview) return;
+    const d = $('habitDate').value, h = habitById(sheetFor);
+    preview.textContent = isValidDate(d) && d <= today()
+      ? logPreview(h.type, logsFor(h.id).map((l) => l.date), d, today(), gy(), target(h))
+      : 'Choose today or an earlier day.';
+  }
+  sheetBody.addEventListener('input', updatePreview);
   sheetBody.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -309,17 +342,31 @@ export function initHabits(ctx) {
     ensureLists();
     const snap = snapState();
     const rh = runHabit();
-    const res = applyHealth(parsed, st().sleepNights, st().habitLogs, rh ? rh.id : null, today(), genId);
+    const res = applyHealth(parsed, st().sleepNights, st().habitLogs, rh ? rh.id : null, today(), genId, rh?.ignoredRuns);
     if (!res.nightsChanged && !res.runsAdded) { showToast('Already up to date'); return true; }
+    const added = res.habitLogs.slice(st().habitLogs.length);
+    const min = rh ? target(rh).minMinutes : 0;
+    const excluded = added.filter((l) => l.minutes != null && l.minutes < min).length;
+    const total = (logs) => {
+      const runs = runsPerDay(logs.filter((l) => l.habitId === rh.id), min);
+      return [...runs.values()].reduce((a, b) => a + b, 0);
+    };
+    const counted = rh ? total(res.habitLogs) - total(st().habitLogs) : 0;
     st().sleepNights = res.sleepNights;
     st().habitLogs = res.habitLogs;
     const t = today(), lastN = res.sleepNights.find((n) => n.date === t);
+    const privateSleep = habits().some((h) => h.type === 'rate' && h.discreet);
     const bits = [];
-    if (lastN && typeof lastN.asleepMin === 'number') bits.push('last night ' + hoursText(lastN.asleepMin));
+    if (!privateSleep && res.nightsChanged && lastN && typeof lastN.asleepMin === 'number') bits.push('last night ' + hoursText(lastN.asleepMin));
     else if (res.nightsChanged) bits.push(res.nightsChanged + ' night' + (res.nightsChanged === 1 ? '' : 's'));
-    if (res.runsAdded) bits.push(res.runsAdded + ' run' + (res.runsAdded === 1 ? '' : 's'));
+    if (rh?.discreet && added.length) bits.push('Weekly updated');
+    else if (counted) bits.push(counted + (counted === 1 ? ' run' : ' runs'));
+    if (!rh?.discreet && excluded) bits.push(excluded + ' under ' + min + ' min');
+    const matched = added.length - counted - excluded;
+    if (!rh?.discreet && matched) bits.push(matched + ' already logged');
     commit('Synced · ' + bits.join(' · '), snap);
-    if (sheet.classList.contains('show')) renderSheet();
+    if (sheetFor === '__sleep') closeSheet();
+    else if (sheet.classList.contains('show')) renderSheet();
     return true;
   }
   function showPasteBox() {
@@ -329,13 +376,14 @@ export function initHabits(ctx) {
     showToast('Tap the box, then Paste');
   }
   function syncFromClipboard() {
+    if (syncing) return;
     if (!navigator.clipboard || !navigator.clipboard.readText) return showPasteBox();
     syncing = true;
     navigator.clipboard.readText().then((text) => { if (!ingest(text || '')) { /* toast already explains */ } }).catch(showPasteBox).finally(() => { syncing = false; });
   }
   function openSleep() {
     const h = habits().find((x) => x.type === 'rate');
-    openSheet(h ? h.id : '__sleep', 'main');
+    openSheet(h && (!h.discreet || revealed.has(h.id)) ? h.id : '__sleep', 'main');
   }
 
   /* ---------- settings: habits ---------- */
@@ -344,10 +392,13 @@ export function initHabits(ctx) {
 
   function targetInputs(h) {
     const t = target(h), id = escapeHtml(h.id);
-    const num = (key, val, label, min, max, step) => '<label class="tnum">' + label + '<input type="number" inputmode="decimal" data-target="' + key + '" data-id="' + id + '" value="' + val + '" min="' + min + '" max="' + max + '" step="' + (step || 1) + '"></label>';
-    if (h.type === 'limit') return num('max', t.max, 'Max in 12 months', 0, 50);
-    if (h.type === 'frequency') return num('perWeek', t.perWeek, 'Runs a week', 1, 14) + num('weeksPerYear', t.weeksPerYear, 'Weeks of 52', 1, 52) + num('minMinutes', t.minMinutes, 'Min. minutes (Health)', 0, 120);
-    if (h.type === 'rate') return num('minHours', t.minHours, 'Hours asleep', 4, 12, 0.25) + num('ratePct', t.ratePct, '% of nights', 1, 100);
+    const num = (key, label) => {
+      const [min, max, step = 1] = TARGET_RULES[key];
+      return '<label class="tnum">' + label + '<input type="number" inputmode="decimal" data-target="' + key + '" data-id="' + id + '" value="' + t[key] + '" min="' + min + '" max="' + max + '" step="' + step + '"></label>';
+    };
+    if (h.type === 'limit') return num('max', 'Max in 12 months');
+    if (h.type === 'frequency') return num('perWeek', 'Runs a week') + num('weeksPerYear', 'Weeks of 52') + num('minMinutes', 'Min. minutes (Health)');
+    if (h.type === 'rate') return num('minHours', 'Hours asleep') + num('ratePct', '% of nights');
     return '';
   }
 
@@ -395,8 +446,12 @@ export function initHabits(ctx) {
     const tEl = e.target.closest('[data-target]');
     if (tEl) {
       const h = habitById(tEl.dataset.id); if (!h) return;
-      const v = Number(tEl.value), min = Number(tEl.min), max = Number(tEl.max);
-      if (!isFinite(v) || v < min || v > max) { tEl.value = target(h)[tEl.dataset.target]; return; }
+      const v = tEl.valueAsNumber;
+      if (!validTarget(tEl.dataset.target, v)) {
+        tEl.value = target(h)[tEl.dataset.target];
+        showToast('Use ' + tEl.min + ' to ' + tEl.max + ' in steps of ' + tEl.step + '.');
+        return;
+      }
       h.target = Object.assign({}, target(h), { [tEl.dataset.target]: v });
       commit('Target updated', s);
     }
@@ -453,13 +508,26 @@ export function initHabits(ctx) {
   });
 
   $('syncBtn').addEventListener('click', syncFromClipboard);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('show')) closeSheet(); });
 
   return {
     render,
     renderSettings,
+    closeSheet,
     isSyncing: () => syncing,
-    refreshSheet() { if (sheet.classList.contains('show')) renderSheet(); }
+    hideDiscreet() {
+      if (habitById(sheetFor)?.discreet) closeSheet();
+      if (!revealed.size) return;
+      revealed.clear();
+      render();
+    },
+    refreshSheet() {
+      if (!sheet.classList.contains('show')) return;
+      const date = $('habitDate')?.value;
+      const pasting = $('pasteBox') && !$('pasteBox').hidden;
+      renderSheet();
+      if (date !== undefined && $('habitDate')) { $('habitDate').value = date; updatePreview(); }
+      if (pasting && $('pasteBox')) $('pasteBox').hidden = false;
+    }
   };
 }
 
