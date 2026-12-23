@@ -264,15 +264,18 @@ export function validateBackup(text) {
   if (data.schemaVersion !== 1) return { ok: false, error: 'Unsupported backup version.' };
   if (!Array.isArray(data.categories) || !Array.isArray(data.sessions)) return { ok: false, error: 'Backup is missing its categories or sessions.' };
   if (data.weights !== undefined && !Array.isArray(data.weights)) return { ok: false, error: 'Backup has a malformed weights list.' };
+  const ids = new Set();
   for (const c of data.categories) {
     if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id || typeof c.name !== 'string') {
       return { ok: false, error: 'Backup has a category without an id or name.' };
     }
+    if (ids.has(c.id)) return { ok: false, error: 'Duplicate category ID.' };
+    ids.add(c.id);
   }
   for (const s of data.sessions) {
     if (!s || typeof s !== 'object' || !isValidDate(s.date)) return { ok: false, error: 'Backup has a session with a bad date.' };
     if (typeof s.categoryId !== 'string') return { ok: false, error: 'Backup has a session without a category.' };
   }
-  const st = Object.assign({}, data, { weights: data.weights || [] });
+  const st = { ...data, weights: data.weights || [] };
   return { ok: true, state: st, summary: summarizeState(st) };
 }
