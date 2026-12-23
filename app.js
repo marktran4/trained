@@ -1,7 +1,7 @@
 import {
   MAX_CATEGORIES, PALETTE, toLocalDate, formatDateNice, isValidDate,
   entryForDate, recentLog, sortRows, trainedDaysInLast, gridDates, monthSpan, colorFor, nextFreeColor,
-  firstLetter, remapCategories, validateBackup, summarizeState, dateDiffDays
+  gridLabels, remapCategories, validateBackup, backupNudge, summarizeState, dateDiffDays
 } from './logic.js';
 import { validateHabitData, summarizeHabits } from './habits.js';
 import { initHabits } from './habits-ui.js';
@@ -74,6 +74,18 @@ const catIndex = (id) => state.categories.findIndex((c) => c.id === id);
 const catById = (id) => state.categories.find((c) => c.id === id);
 const catColor = (cat) => colorFor(cat, catIndex(cat.id)); // always a validated #rrggbb
 
+/* ---------- overlays ---------- */
+// One place reacts to any sheet or modal opening or closing, however it happened:
+// lock the page behind it, and keep a visible toast off the sheet's bottom buttons.
+const anyOverlayOpen = () => !!document.querySelector('.sheet.show, .modal.show');
+function syncOverlays() {
+  const open = anyOverlayOpen();
+  document.documentElement.classList.toggle('locked', open);
+  if (open && toastEl.classList.contains('show')) toastEl.classList.add('attop');
+}
+const overlayWatcher = new MutationObserver(syncOverlays);
+document.querySelectorAll('.sheet, .modal').forEach((el) => overlayWatcher.observe(el, { attributes: true, attributeFilter: ['class'] }));
+
 /* ---------- undo + toast ---------- */
 let undoSnap = null;
 let toastTimer = null;
@@ -82,6 +94,7 @@ const toastEl = $('toast');
 function showToast(message, snap) {
   undoSnap = snap || null;
   toastEl.innerHTML = '<span>' + escapeHtml(message) + '</span>' + (snap ? '<button type="button" id="undoBtn">Undo</button>' : '');
+  toastEl.classList.toggle('attop', anyOverlayOpen());
   toastEl.classList.add('show');
   const btn = $('undoBtn');
   if (btn) btn.addEventListener('click', doUndo);
@@ -189,6 +202,7 @@ const legendEl = $('legend');
 const logEl = $('log');
 
 function render() {
+  renderBackupLine();
   habitsUI.render();
   renderList();
   renderHistory();
@@ -239,6 +253,7 @@ function renderHistory() {
   $('histMonths').textContent = months.length === 1 ? months[0].long : months[0].short + ' – ' + months[months.length - 1].short;
   $('count28').textContent = trainedDaysInLast(state.sessions, t, 28) + ' / 28 days';
 
+  const labels = gridLabels(state.categories.map((c) => c.name));
   let html = '';
   for (const row of rows) {
     for (const ds of row) {
@@ -251,7 +266,7 @@ function renderHistory() {
       } else {
         const cat = catById(e.session.categoryId);
         if (cat) {
-          html += '<button type="button" class="cell on' + isToday + '" data-date="' + ds + '" style="background:' + catColor(cat) + '" aria-label="' + label + ', ' + escapeHtml(cat.name) + '">' + escapeHtml(firstLetter(cat.name)) + '</button>';
+          html += '<button type="button" class="cell on' + isToday + '" data-date="' + ds + '" style="background:' + catColor(cat) + '" aria-label="' + label + ', ' + escapeHtml(cat.name) + '">' + escapeHtml(labels[catIndex(cat.id)]) + '</button>';
         } else {
           html += '<button type="button" class="cell on orphan' + isToday + '" data-date="' + ds + '" aria-label="' + label + ', deleted category">?</button>';
         }
@@ -326,9 +341,10 @@ function renderDaySheet() {
   const e = entryForDate(state.sessions, dayDate);
   if (!e) {
     dayBody.innerHTML =
-      '<div class="label">Log onto this day</div>' + chipsHtml(null) +
+      // note first: tapping a chip logs and closes
       '<div class="label">Note (optional)</div>' +
       '<input type="text" id="dayNote" maxlength="60" placeholder="Note" aria-label="Note">' +
+      '<div class="label">Log onto this day</div>' + chipsHtml(null) +
       '<div class="dayactions"><button type="button" class="btn" data-act="close">Close</button></div>';
     return;
   }
@@ -366,7 +382,7 @@ dayBody.addEventListener('click', (ev) => {
     if (existing) {
       // explicit change inside the day sheet: no extra confirm, Undo covers it
       const snap = sessionsSnap();
-      setDay(date, catId, note || existing.session.note || '');
+      setDay(date, catId, note); // the field as it stands, so a cleared note stays cleared
       save(); closeSheets(); render();
       showToast('Changed to ' + catById(catId).name, snap);
     } else {
@@ -415,11 +431,13 @@ function closeSettings() {
 $('settingsBtn').addEventListener('click', openSettings);
 $('closeSettings').addEventListener('click', closeSettings);
 settingsOverlay.addEventListener('click', closeSettings);
-$('saveBannerBtn').addEventListener('click', openSettings);
+$('saveBannerBtn').addEventListener('click', () => backUp());
 
+function lastBackupMs() {
+  try { return Number(localStorage.getItem(BACKUP_KEY)) || null; } catch (e) { return null; }
+}
 function lastBackupText() {
-  let ms = null;
-  try { ms = Number(localStorage.getItem(BACKUP_KEY)); } catch (e) { /* ignore */ }
+  const ms = lastBackupMs();
   if (!ms) return 'Never backed up';
   const n = dateDiffDays(toLocalDate(new Date(ms)), today());
   if (n <= 0) return 'Last backup: today';
@@ -444,6 +462,7 @@ function renderSettings() {
   $('newCat').disabled = atCap;
   $('addCat').disabled = atCap;
   $('backupNote').textContent = lastBackupText();
+  renderRecovery();
   habitsUI.renderSettings();
 }
 
@@ -457,7 +476,7 @@ categoryListEl.addEventListener('change', (e) => {
   cat.name = name.slice(0, 20);
   save(); render();
 });
-categoryListEl.addEventListener('click', (e) => {
+categoryListEl.addEventListener('click', async (e) => {
   const tog = e.target.closest('[data-color-toggle]');
   if (tog) {
     const id = tog.getAttribute('data-color-toggle');
@@ -479,11 +498,14 @@ categoryListEl.addEventListener('click', (e) => {
   if (del) {
     const cat = catById(del.getAttribute('data-del'));
     if (!cat) return;
-    if (!window.confirm('Delete ' + cat.name + '? Past sessions stay in your history.')) return;
+    const ok = await askConfirm('Delete ' + cat.name + '?', 'Past sessions stay in your history.', 'Delete');
+    if (!ok) return;
+    const snap = { kind: 'state', data: clone(state) };
     materializeColors(); // so remaining categories keep their colour when positions shift
     state.categories = state.categories.filter((c) => c.id !== cat.id);
     colorOpenFor = null;
     save(); renderSettings(); render();
+    showToast('Deleted ' + cat.name, snap);
   }
 });
 
@@ -506,21 +528,24 @@ $('addCat').addEventListener('click', () => {
 function recordBackup() {
   try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch (e) { /* ignore */ }
   $('backupNote').textContent = lastBackupText();
+  renderBackupLine();
 }
 
-$('backupBtn').addEventListener('click', async () => {
-  const name = 'trained-backup-' + today() + '.json';
-  const json = JSON.stringify(state, null, 2);
-  const file = new File([json], name, { type: 'application/json' });
+// Hand a file to the share sheet, or download it. False if the share sheet was closed.
+let exporting = false;
+async function exportFile(text, name) {
+  const file = new File([text], name, { type: 'application/json' });
+  exporting = true;
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file] });
-      recordBackup();
-      return;
+      return true;
     }
   } catch (err) {
-    if (err && err.name === 'AbortError') return; // user closed the share sheet; not a backup
+    if (err && err.name === 'AbortError') return false; // user closed the share sheet; not a backup
     // any other share failure: fall through to download
+  } finally {
+    exporting = false;
   }
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
@@ -529,7 +554,44 @@ $('backupBtn').addEventListener('click', async () => {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  recordBackup();
+  return true;
+}
+async function backUp() {
+  if (await exportFile(JSON.stringify(state, null, 2), 'trained-backup-' + today() + '.json')) recordBackup();
+}
+$('backupBtn').addEventListener('click', () => backUp());
+$('backupLine').addEventListener('click', () => backUp());
+
+// One muted line above the habits, only when a backup is overdue.
+function renderBackupLine() {
+  const some = (list) => Array.isArray(list) && list.length > 0;
+  const text = backupNudge(lastBackupMs(), today(), some(state.sessions) || some(state.habitLogs) || some(state.sleepNights));
+  $('backupLine').hidden = !text;
+  $('backupLineText').textContent = text || '';
+}
+
+/* ---------- recovery copies ---------- */
+// The safety copies made before a restore, the category reset, or a failed load.
+// Saving one out is not a backup of today's data, so it never touches the last-backup date.
+const RECOVERY_COPIES = [
+  { key: PRE_RESTORE_KEY, label: 'Before the last restore', file: 'trained-pre-restore-' },
+  { key: KEY + '.pre-categories', label: 'Before the category reset', file: 'trained-pre-categories-' },
+  { key: KEY + '.corrupt-backup', label: 'Data that would not load', file: 'trained-corrupt-backup-' }
+];
+function readKey(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function renderRecovery() {
+  const found = RECOVERY_COPIES.filter((c) => readKey(c.key));
+  $('recoveryBox').hidden = !found.length;
+  $('recoveryList').innerHTML = found.map((c) =>
+    '<div class="hlistrow"><span>' + c.label + '</span><button type="button" class="textbtn" data-recover="' + c.key + '">Save copy</button></div>').join('');
+}
+$('recoveryList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-recover]');
+  const copy = b && RECOVERY_COPIES.find((c) => c.key === b.getAttribute('data-recover'));
+  const raw = copy && readKey(copy.key);
+  if (raw) exportFile(raw, copy.file + today() + '.json');
 });
 
 /* ---------- restore ---------- */
@@ -586,7 +648,7 @@ $('restoreConfirm').addEventListener('click', async () => {
   if (!pendingRestore) return;
   const incoming = pendingRestore;
   const keep = keepsCurrentHabits(incoming);
-  const ok = await askConfirm('Replace your data?', 'Now: ' + fullSummary(state) + '. Backup: ' + summarizeState(incoming) + '.' + (keep ? ' Your current habits are kept.' : ''), 'Replace');
+  const ok = await askConfirm('Replace your data?', 'Now: ' + fullSummary(state) + '. Backup: ' + fullSummary(incoming) + '.' + (keep ? ' Your current habits are kept.' : ''), 'Replace');
   if (!ok) return;
   const snap = { kind: 'state', data: clone(state) };
   try {
@@ -617,8 +679,34 @@ document.addEventListener('visibilitychange', () => {
     if (dayDate && daySheet.classList.contains('show')) {
       if (dayDate > today()) closeSheets(); else renderDaySheet();
     }
+    if (swReg) swReg.update().catch(() => {}); // iOS can keep a suspended app for days: look for a new version on resume
+    reloadIfReady();
   }
 });
+
+/* ---------- updates ---------- */
+// A new version takes over in the background (sw.js skipWaiting + claim), but this page
+// keeps running the old code until it reloads. Reload once, and never under Mark's hands.
+const RELOAD_KEY = 'trained.reloadedAt'; // sessionStorage: stops a reload loop
+const hadController = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+let swReg = null;
+let reloadPending = false;
+
+function uiBusy() {
+  const el = document.activeElement;
+  return anyOverlayOpen() || toastEl.classList.contains('show') || exporting || habitsUI.isSyncing() ||
+    !saveBannerEl.hidden || // unsaved changes live only in this page
+    !!(el && el.matches('input, select, textarea'));
+}
+function reloadIfReady() {
+  if (!reloadPending || uiBusy()) return;
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RELOAD_KEY)) < 60000) return;
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  } catch (e) { return; } // can't guard against a loop, so leave it to the next launch
+  reloadPending = false;
+  location.reload();
+}
 
 /* ---------- one-time category reset (2026-10-10) ---------- */
 // Mark asked for his phone's list to become Chest/Shoulders/Legs/Cardio/Back
@@ -657,5 +745,10 @@ render();
 if (catsBefore) showToast('Categories updated', { kind: 'state', data: catsBefore });
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then((reg) => { swReg = reg; }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // first install: this page is already the new version
+    reloadPending = true;
+    reloadIfReady();
+  });
 }
