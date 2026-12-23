@@ -50,7 +50,8 @@ export function abstainStats(dates, today, gy) {
 /* ---------- limit ---------- */
 // Rolling window: a use on day D counts until D + windowDays - 1, and "frees up" on D + windowDays.
 export function limitStats(dates, today, target) {
-  const max = (target && target.max) || 3, win = (target && target.windowDays) || 365;
+  const max = target && Number.isFinite(target.max) ? target.max : DEFAULT_TARGETS.limit.max; // 0 is a real target
+  const win = (target && target.windowDays) || 365;
   const ds = dates.filter((d) => d <= today).sort();
   const within = ds.filter((d) => dateDiffDays(d, today) < win);
   const last = ds.length ? ds[ds.length - 1] : null;
@@ -116,15 +117,22 @@ export function rateStats(nights, today, gy, target) {
       const r = nightResult(byDate.get(addDays(from, i)), minMin);
       if (r) { known++; if (r === 'good') good++; }
     }
-    return { pct: known ? Math.round(good / known * 100) : null, nodata: days - known, known };
+    return known ? Math.round(good / known * 100) : null;
   };
-  const year = gy && !gy.before ? window(gy.start, gy.elapsed) : { pct: null, nodata: 0, known: 0 };
-  const d30 = window(addDays(today, -29), 30);
+  const yearPct = gy && !gy.before ? window(gy.start, gy.elapsed) : null;
+  // Gaps count from the first night with any data (never before the goal year), and today
+  // isn't a gap until it's over: the morning sync may not have run yet.
+  let nodata = 0;
+  const firstNight = nights.filter((n) => n.date <= today && nightResult(n, minMin)).map((n) => n.date).sort()[0];
+  if (firstNight && gy && !gy.before) {
+    for (let d = firstNight > gy.start ? firstNight : gy.start; d < today; d = addDays(d, 1)) if (!nightResult(byDate.get(d), minMin)) nodata++;
+  }
+  const d30Pct = window(addDays(today, -29), 30);
   const lastNight = byDate.get(today) || null;
   return {
-    pct: year.pct, nodata: year.nodata, d30: d30.pct,
+    pct: yearPct, nodata, d30: d30Pct,
     last: lastNight, lastResult: nightResult(lastNight, minMin),
-    ok: year.pct == null ? null : year.pct >= t.ratePct,
+    ok: yearPct == null ? null : yearPct >= t.ratePct,
     minMinutes: minMin, ratePct: t.ratePct
   };
 }
@@ -209,7 +217,8 @@ export function parseHealthPayload(raw) {
 }
 
 // Merge parsed Health data into copies of the lists. Idempotent: re-syncing the same
-// payload changes nothing. Overrides survive; manual runs are kept.
+// payload changes nothing. Overrides survive; manual runs are kept. A stored night only
+// ever goes up: the oldest night in a payload can be cut off to its last few minutes.
 export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, makeId) {
   const nights = sleepNights.map((n) => Object.assign({}, n));
   const logs = habitLogs.slice();
@@ -218,7 +227,7 @@ export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, m
     if (n.date > today) continue;
     const ex = nights.find((x) => x.date === n.date);
     if (ex) {
-      if (ex.asleepMin !== n.asleepMin) { ex.asleepMin = n.asleepMin; ex.source = 'health'; nightsChanged++; }
+      if (typeof ex.asleepMin !== 'number' || n.asleepMin > ex.asleepMin) { ex.asleepMin = n.asleepMin; ex.source = 'health'; nightsChanged++; }
     } else { nights.push({ date: n.date, asleepMin: n.asleepMin, source: 'health' }); nightsChanged++; }
   }
   if (runHabitId) {
