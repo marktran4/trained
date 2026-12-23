@@ -60,23 +60,30 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
 
 /* habits (G2: poster card + gauge) */
 .habits{display:grid; gap:8px; margin-top:6px}
-.hcard{color:var(--ink); padding:12px 12px 12px 16px; cursor:pointer; user-select:none; -webkit-user-select:none}
+.hcard{position:relative; min-width:0; color:var(--ink); padding:12px 12px 12px 16px; cursor:pointer; user-select:none; -webkit-user-select:none}
+.hopen{position:absolute; inset:0; width:100%; height:100%}
+.hopen:focus-visible,.hmore:focus-visible{outline:2px solid var(--ink); outline-offset:-4px}
 .hcard:active{filter:brightness(.92)}
 .htop{display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:26px}
 .hlabel{font-size:12px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .hright{display:flex; align-items:center; gap:6px; flex:none}
 .htag{background:var(--ink); color:#fff; font-size:10px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; padding:5px 7px}
 /* 44px hit area, 30px visible pill; the negative margin keeps the card's height */
-.hmore{position:relative; z-index:1; width:44px; height:44px; margin:-11px 0; font-size:18px; font-weight:800; letter-spacing:.06em; color:var(--ink)}
+.hmore{position:relative; z-index:1; width:64px; height:44px; margin:-11px 0; font-size:12px; font-weight:800; letter-spacing:.06em; color:var(--ink)}
 .hmore::before{content:""; position:absolute; z-index:-1; inset:7px 2px; border-radius:8px; background:rgba(0,0,0,.12)}
 .hbody{display:grid; grid-template-columns:minmax(0,1fr) 104px; gap:8px; align-items:center; margin-top:6px}
 .hleft{min-width:0}
-.hnum{font-family:var(--display); font-weight:900; font-size:clamp(72px,22vw,104px); line-height:.8; letter-spacing:-.01em; display:flex; align-items:flex-end; gap:7px; white-space:nowrap}
+.hnum{font-family:var(--display); font-weight:900; font-size:clamp(60px,20vw,96px); line-height:.8; letter-spacing:-.01em; display:flex; align-items:flex-end; gap:7px; white-space:nowrap}
 .hnum small{font-family:var(--font); font-size:13px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; line-height:1.1; padding-bottom:3px}
+.hnum.compact{font-size:clamp(48px,16vw,76px)}
+.hnum.precise{font-size:clamp(38px,12vw,56px)}
+.hnum.duration{font-size:clamp(44px,15vw,70px); line-height:1; flex-direction:column; align-items:flex-start; gap:8px}
+.hnum.duration small{padding:0; font-size:12px}
+.hcue{letter-spacing:.025em}
 .hctx{font-size:14px; font-weight:600; margin-top:8px; line-height:1.35; text-wrap:balance}
 .hdial svg{display:block; width:100%; height:auto}
 .hdcap{font-size:10px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; text-align:center; margin-top:-2px; opacity:.75}
-.hhidden{display:flex; justify-content:space-between; align-items:center; gap:10px; padding:15px 16px; background:repeating-linear-gradient(135deg,#171717 0 10px,#1f1f1f 10px 20px); color:var(--muted); font-size:13px; cursor:pointer}
+.hhidden{display:flex; width:100%; min-width:0; text-align:left; justify-content:space-between; align-items:center; gap:10px; padding:15px 16px; background:repeating-linear-gradient(135deg,#171717 0 10px,#1f1f1f 10px 20px); color:var(--muted); font-size:13px; cursor:pointer}
 .hhidden .hlabel{color:var(--sub)}
 
 /* gym strip */
@@ -91,9 +98,9 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
 
 /* history */
 .history{margin-top:34px}
-.histhead{display:flex; align-items:baseline; justify-content:space-between; margin-bottom:12px}
+.histhead{display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; justify-content:space-between; margin-bottom:12px}
 .histmonths{font-size:13px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
-.count28{font-size:15px; font-weight:600; color:var(--text)}
+.count28{font-size:13px; font-weight:600; color:var(--text)}
 .weekdays,.grid{display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px}
 .weekdays{margin-bottom:6px}
 .weekdays span{text-align:center; font-size:11px; font-weight:600; color:var(--muted)}
@@ -141,7 +148,7 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
 .textbtn.danger{color:var(--danger); font-size:15px}
 .sheet .seg.mini{margin:0; gap:4px; flex:none}
 .sheet .seg.mini button{flex:none; min-height:44px; padding:0 9px; font-size:13px}
-.pastebox{width:100%; min-height:72px; margin-top:10px; font:13px ui-monospace,Menlo,monospace; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px}
+.pastebox{width:100%; min-height:72px; margin-top:10px; font:16px ui-monospace,Menlo,monospace; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px}
 .howto{margin-top:18px; color:var(--sub); font-size:14px}
 .howto summary{cursor:pointer; min-height:44px; display:flex; align-items:center; color:var(--accent); font-weight:600}
 .howtolist{padding-left:20px; margin:6px 0; line-height:1.45}
@@ -212,7 +219,7 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
 .chip .swatch{margin-right:8px}
 .chip.on{border-color:var(--text)}
 .noterow{display:flex; gap:8px; margin-bottom:6px}
-.noterow input{flex:1; margin:0 !important; width:auto !important}
+.noterow input{flex:1; min-width:0; margin:0 !important; width:auto !important}
 .noterow .btn{flex:none; min-height:44px; font-size:15px}
 .dayactions{display:flex; gap:10px; margin-top:16px}
 
@@ -226,6 +233,12 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
 .modalhead{display:flex; align-items:center; justify-content:space-between; margin-bottom:6px}
 .modalhead h3{font-size:19px; font-weight:600}
 .modal h4{font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); margin:20px 0 10px}
+.gymlink{margin-top:16px; padding:0 12px; border:1px solid var(--border); border-radius:12px}
+.gymlink summary{cursor:pointer; font-size:15px; font-weight:600; line-height:48px}
+.gymlink summary span{float:right; font-size:13px; color:var(--muted)}
+.gymlink input{width:100%; margin-top:10px}
+.gymlink .sheetactions{flex-wrap:wrap}
+#gymStatus{color:var(--accent); padding-bottom:12px}
 .catblock{margin-bottom:8px}
 .catrow{display:flex; gap:6px; align-items:center}
 .catname{flex:1; min-width:0}
@@ -254,6 +267,27 @@ main{max-width:480px; margin:0 auto; padding:0 20px}
   transition:opacity .15s, transform .15s; max-width:calc(100vw - 32px);
 }
 .toast.attop{top:calc(8px + env(safe-area-inset-top)); bottom:auto; transform:translateX(-50%) translateY(-20px)}
-.toast.show{opacity:1; transform:translateX(-50%) translateY(0); pointer-events:auto}
+.toast.show{width:max-content; overflow-wrap:anywhere;opacity:1; transform:translateX(-50%) translateY(0); pointer-events:auto}
 .toast span{padding:12px 0}
-.toast button{color:var(--accent); font-weight:700; min-height:44px; padding:0 12px; font-size:15px}
+.toast button{flex:none;color:var(--accent); font-weight:700; min-height:44px; padding:0 12px; font-size:15px}
+
+.habitsheet h3,.daycat,.chip,.logname{overflow-wrap:anywhere; min-width:0; max-width:100%}
+.sheet:focus,.modal:focus{outline:none}
+@media(max-width:374px){
+  main{padding:0 12px}
+  .hbody{grid-template-columns:minmax(0,1fr) 86px}
+  .hnum{font-size:17vw}
+  .hnum.compact,.hnum.duration{font-size:14vw}
+  .hnum small{font-size:12px}
+  .gymstrip{gap:4px}
+  .tile{padding-inline:2px}
+  .tile span{letter-spacing:-.02em}
+  .histmonths{font-size:11px}
+  .weekdays,.grid{gap:4px}
+  .goalrow{flex-wrap:wrap}
+  .sheet .seg.mini button{padding:0 6px}
+  .modal{padding:14px; left:8px; right:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  .sheet,.overlay,.modal,.toast{transition:none}
+}
