@@ -35,6 +35,7 @@
 </div>
 
 <main>
+  <button id="backupLine" class="backupline" type="button" hidden><span id="backupLineText"></span> <u>Back up</u></button>
   <section id="habits" class="habits" aria-label="Habits"></section>
 
   <h2 class="gymhead">Gym · days since</h2>
@@ -123,6 +124,11 @@
       <button id="restoreCancel" type="button" class="btn">Cancel</button>
       <button id="restoreConfirm" type="button" class="btn primary">Replace data</button>
     </div>
+  </div>
+  <div id="recoveryBox" hidden>
+    <h4>Recovery copies</h4>
+    <div id="recoveryList" class="hlist"></div>
+    <p class="fineprint">Safety copies the app made before replacing your data. Save one to Files, then use Restore to bring it back.</p>
   </div>
 </div>
 
