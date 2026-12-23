@@ -29,19 +29,23 @@ logger: no sets, reps, exercise weights, plans, rest timer or weight tracking.
   - **Weekly** (runs): weeks hit out of weeks finished, against a goal of N of 52
     weeks with N runs a week. **Tap the card = log a run today** with Undo. If
     a run was already logged by hand today, the tap opens the detail sheet instead,
-    where "Log a run today" adds a real second run. "..." opens the same sheet:
-    history, backdating and remove. A week counts as hit the moment it reaches its runs; a short week counts as missed once Sunday ends.
+    where "Log a run today" adds a real second run. **History** opens that sheet
+    without logging a run. Removing a Health run also excludes it from future
+    imports for this habit. Undo restores the run and clears that exclusion. A week counts as hit the moment it reaches its runs; a short week counts as missed once Sunday ends.
   - **Sleep**: % of nights at or over your hours this goal year, the last 30 days,
     and nights with no data (left out of the %, and shown so gaps can't flatter it;
     counted from the first night with data, and never today before it has synced).
     Tap for the last 7 nights with Good / Short overrides.
   - **Discreet**: a habit can be flagged discreet; it shows as one striped line
-    until tapped, and hides again on the next app open.
+    until tapped. Use **Hide again** in its details, or switch away from the app
+    to hide its numbers and close its detail sheet. The label stays visible.
 - **Sync from Health** (the circular-arrows button top-right): reads what the
   "Trained Sync" Shortcut copied to the clipboard (iOS asks to allow Paste) and
   stores the last week of nights (time asleep) plus any Watch runs, so a missed
   morning fills in at the next sync. Re-syncing is harmless, and a later sync never
-  lowers a night already stored.
+  lowers a night already stored. Overlapping sleep intervals from the same
+  source count once. The sync message separates new runs, manual matches
+  and runs below the minimum duration.
 - **Goal year**: 52 weeks from a Monday you set in settings (defaults to the week
   you add your first habit), then it rolls on to the next 52 weeks.
 - **Gym strip**: one colour tile per category, stalest first, big days-since
@@ -56,12 +60,16 @@ logger: no sets, reps, exercise weights, plans, rest timer or weight tracking.
   delete), goal-year start, gym categories, **Back up** (JSON via the share sheet)
   and **Restore** (preview, confirm, replace; previous data stashed under
   `trained.v1.pre-restore`). Restoring a backup made before habits existed keeps
-  your current habits. **Recovery copies** lists any safety copies the app made
+  your current habits and any retained sleep nights. A failed restore leaves
+  the current data in place. **Recovery copies** lists any safety copies the app made
   (before a restore, before the category reset, or of data that would not load),
-  each with "Save copy" to export it as a file that Restore can read.
+  each with "Save copy" to export it. Damaged files may need repair before
+  Restore can read them.
 - **Backup reminder**: one muted line at the top when there is data and the last
   backup is over 30 days old, or there has never been one. Tap it to back up.
-- A red banner appears if the browser refuses to save; its button backs up directly.
+- A red banner appears if the browser refuses to save. Tap **Back up** to export
+  unsaved changes before closing the app. If existing data fails to load, the app
+  protects the original copy until you restore a valid backup.
 - **Updates**: the app looks for a new version each time it is opened or resumed and
   reloads itself once when one is ready, waiting if a sheet, toast or field is in use.
 
@@ -95,6 +103,21 @@ and the one with real stages wins; a stored night only changes if the new total 
 higher (the oldest night in the window can arrive cut short). Health runs under the Weekly habit's minimum
 minutes are ignored; a manual tap and a Health run on the same day count once.
 
+## Optional ChatGPT Project connection
+
+Open the private training Sheet on desktop and choose **Trained → Pair phone**.
+In the installed app, open **Settings → ChatGPT Project** and paste the code.
+Only use a code from your own Sheet. Keep it out of chats and backups.
+**Pair and sync history** replaces the Sheet's workout log with this phone's
+gym dates and category names. Notes, habits, Health records and weights stay local.
+Add the Sheet as a Google Drive source in your Project and ask ChatGPT to read
+it when choosing a workout. Recommendations never log sessions automatically.
+
+Changes queue offline. Reopen the app online to finish syncing and check the
+last sync in Settings. **Disconnect** clears the code on the phone. To disable
+the code itself, choose **Trained → Revoke code** in the Sheet. Existing rows
+remain. Keep making full backups to Files.
+
 ## Dev notes
 
 - Files: `index.html` (markup), `styles.css`, `app.js` (DOM + state + gym, ES
@@ -105,14 +128,15 @@ minutes are ignored; a manual tap and a Health run on the same day count once.
   cache-first), `manifest.webmanifest` + icons. No framework, no build step.
 - Tests live outside the deploy folder: `../test/*.test.js`, run from the
   repo root with `node --test` (needs Node 20+; `package.json` marks it ESM).
-- All data lives in one `localStorage` key (`trained.v1`, `schemaVersion: 1`).
+- App records live in one `localStorage` key (`trained.v1`, `schemaVersion: 1`).
   Only optional fields get added: `category.color`, `habits`, `habitLogs`,
   `sleepNights`, `goalYearStart`. `weights` from the old
   weight tab is kept in storage and in backups but never shown. Other keys:
   `trained.v1.lastBackup`, `trained.v1.pre-restore`, `trained.v1.pre-categories`,
-  `trained.v1.corrupt-backup`.
+  `trained.v1.corrupt-backup`. Optional `gym-sync.js` keeps pairing and pending gym
+  data in `trained.gymSync.v1`, outside exported backups.
 - All dates are local dates (never UTC). Legacy days with several sessions show
-  the last one; days-since still counts all of them.
+  the last one, which also determines days since and the Sheet history.
 - Icons are generated by `../make_icons.py` (pure stdlib, no PIL).
 - Source of truth lives in `~/side-projects/gym-tracker/`; the `trained` repo is
   just the GitHub Pages deploy target.
