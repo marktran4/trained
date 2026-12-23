@@ -176,6 +176,18 @@ export function firstLetter(name) {
   return ch ? ch.toUpperCase() : '?';
 }
 
+// Calendar letters, one per name in order. Names sharing a first letter show their first
+// two ("Ch", "Ca"); anything without two plain letters or digits stays as firstLetter.
+export function gridLabels(names) {
+  const first = names.map(firstLetter);
+  return names.map((name, i) => {
+    if (first.filter((f) => f === first[i]).length < 2) return first[i];
+    const [a, b] = Array.from(String(name || '').trim());
+    const plain = /^[\p{L}\p{N}]$/u;
+    return a && b && plain.test(a) && plain.test(b) ? first[i] + b.toLowerCase() : first[i];
+  });
+}
+
 /* ---------- one-time category reset ---------- */
 // Rebuild the category list as `targetNames` (in that order), reusing any
 // existing category with the same name (case-insensitive) so its history stays
@@ -217,6 +229,15 @@ export function remapCategories(categories, targetNames, dropNames, makeId) {
 }
 
 /* ---------- backup / restore ---------- */
+// The quiet line on the main screen: null unless there's data to lose and the last
+// backup (`lastMs`, epoch ms, falsy = never) is more than 30 days old.
+export function backupNudge(lastMs, today, hasData) {
+  if (!hasData) return null;
+  if (!lastMs) return 'Never backed up.';
+  const n = dateDiffDays(toLocalDate(new Date(lastMs)), today);
+  return n > 30 ? 'Last backup ' + n + ' days ago.' : null;
+}
+
 function monthYear(date) {
   const d = parseDate(date);
   return MONTHS[d.getMonth()] + ' ' + d.getFullYear();
