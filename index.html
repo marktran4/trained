@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Trained</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -71,7 +71,7 @@
 
 <!-- confirm sheet (above everything) -->
 <div id="confirmOverlay" class="overlay top"></div>
-<div id="confirmSheet" class="sheet top" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+<div id="confirmSheet" class="sheet top" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
   <h3 id="confirmTitle">Confirm</h3>
   <p id="confirmBody" class="sheetbody"></p>
   <div class="sheetactions">
@@ -112,6 +112,24 @@
   </div>
   <p id="catCapNote" class="fineprint"></p>
 
+  <details class="gymlink" id="gymLink">
+    <summary>ChatGPT Project <span id="gymIndicator">Off</span></summary>
+    <p class="fineprint">Mirror all workout dates and gym categories to your private Google Sheet, including edits and removals. Notes, habits, Health data and weights stay on this phone.</p>
+    <div id="gymPairing">
+      <p class="fineprint">In your Sheet on desktop, choose Trained → Pair phone. Only use a code from your own Sheet. Pairing replaces its gym history.</p>
+      <input id="gymCode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste connection code" aria-label="Connection code">
+      <button id="gymPair" type="button" class="btn primary wide">Pair and sync history</button>
+    </div>
+    <div id="gymConnected" hidden>
+      <p class="fineprint">Add the Sheet as a Google Drive source in your ChatGPT Project. Disconnecting stops future uploads and leaves the Sheet intact.</p>
+      <div class="sheetactions">
+        <button type="button" id="gymPush" class="btn">Sync now</button>
+        <button type="button" id="gymDisconnect" class="btn danger">Disconnect</button>
+      </div>
+    </div>
+    <p id="gymStatus" class="fineprint" role="status"></p>
+  </details>
+
   <h4>Back up</h4>
   <button id="backupBtn" type="button" class="btn wide">Back up to Files</button>
   <p id="backupNote" class="fineprint"></p>
@@ -119,7 +137,7 @@
   <button id="restoreBtn" type="button" class="btn wide">Restore from backup</button>
   <input type="file" id="restoreFile" accept="application/json,.json" class="hidden">
   <div id="restoreBox" class="restorebox" hidden>
-    <p id="restoreMsg" class="restoremsg"></p>
+    <p id="restoreMsg" class="restoremsg" role="status"></p>
     <div id="restoreActions" class="sheetactions" hidden>
       <button id="restoreCancel" type="button" class="btn">Cancel</button>
       <button id="restoreConfirm" type="button" class="btn primary">Replace data</button>
