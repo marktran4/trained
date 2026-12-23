@@ -3,8 +3,9 @@ import {
   entryForDate, recentLog, sortRows, trainedDaysInLast, gridDates, monthSpan, colorFor, nextFreeColor,
   gridLabels, remapCategories, validateBackup, backupNudge, summarizeState, dateDiffDays
 } from './logic.js';
-import { validateHabitData, summarizeHabits } from './habits.js';
+import { validateHabitData, normalizeHabits, summarizeHabits } from './habits.js';
 import { initHabits } from './habits-ui.js';
+import { initGymSync } from './gym-sync.js';
 
 const KEY = 'trained.v1';
 const BACKUP_KEY = 'trained.v1.lastBackup';
@@ -26,22 +27,28 @@ function defaultState() {
   };
 }
 
+let gymSync;
+let loadFailed = false;
 function backupCorruptState(raw) {
-  // Unparsable/unexpected data is about to be overwritten by the next save():
-  // stash it so it isn't silently lost.
+  loadFailed = true;
+  // Preserve the original key until an explicit restore, even if the recovery copy fails.
   try { localStorage.setItem(KEY + '.corrupt-backup', raw); } catch (e) { /* best effort */ }
 }
 
 function load() {
   let raw;
-  try { raw = localStorage.getItem(KEY); } catch (e) { return defaultState(); }
+  try { raw = localStorage.getItem(KEY); } catch (e) { loadFailed = true; return defaultState(); }
   if (!raw) return defaultState();
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch (e) { backupCorruptState(raw); return defaultState(); }
-  if (!parsed || parsed.schemaVersion !== 1) { backupCorruptState(raw); return defaultState(); }
-  parsed.categories = Array.isArray(parsed.categories) ? parsed.categories : [];
-  parsed.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
-  parsed.weights = Array.isArray(parsed.weights) ? parsed.weights : []; // kept, never shown
+  const result = validateBackup(raw);
+  if (!result.ok) { backupCorruptState(raw); return defaultState(); }
+  const parsed = result.state;
+  try {
+    normalizeHabits(parsed, genId);
+    if (validateHabitData(parsed)) throw new Error('Invalid stored habits');
+  } catch {
+    backupCorruptState(raw);
+    return defaultState();
+  }
   return parsed;
 }
 
@@ -49,22 +56,34 @@ let state = load();
 
 const $ = (id) => document.getElementById(id);
 const saveBannerEl = $('saveBanner');
+if (loadFailed) {
+  saveBannerEl.hidden = false;
+  saveBannerEl.querySelector('span').textContent = 'Couldn’t load data. Changes are temporary. Check recovery copies in Settings.';
+}
 
 function save() {
+  // Only a log-specific Undo can safely outlive an unrelated settings edit.
+  if (undoSnap && undoSnap.kind !== 'addedLog') hideToast();
+  if (loadFailed) {
+    showToast('Unsaved changes. Check recovery copies in Settings.');
+    return false;
+  }
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
     saveBannerEl.hidden = true;
-    return true;
   } catch (e) {
     saveBannerEl.hidden = false;
+    showToast('Unsaved changes. Back up now.');
     return false;
   }
+  gymSync?.changed();
+  return true;
 }
 
 /* ---------- small helpers ---------- */
 const today = () => toLocalDate(new Date());
 const clone = (v) => JSON.parse(JSON.stringify(v));
-const genId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function genId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -78,13 +97,58 @@ const catColor = (cat) => colorFor(cat, catIndex(cat.id)); // always a validated
 // One place reacts to any sheet or modal opening or closing, however it happened:
 // lock the page behind it, and keep a visible toast off the sheet's bottom buttons.
 const anyOverlayOpen = () => !!document.querySelector('.sheet.show, .modal.show');
+const dialogs = [...document.querySelectorAll('.sheet, .modal')];
+let activeDialog = null;
+const openers = new Map();
 function syncOverlays() {
-  const open = anyOverlayOpen();
-  document.documentElement.classList.toggle('locked', open);
-  if (open && toastEl.classList.contains('show')) toastEl.classList.add('attop');
+  const top = confirmSheet.classList.contains('show') ? confirmSheet : dialogs.find((el) => el.classList.contains('show'));
+  document.documentElement.classList.toggle('locked', !!top);
+  if (top && toastEl.classList.contains('show')) toastEl.classList.add('attop');
+  if (top && !openers.has(top)) openers.set(top, document.activeElement);
+  for (const el of document.querySelectorAll('header, main, #saveBanner')) el.inert = !!top;
+  for (const el of dialogs) el.inert = el !== top;
+  toastEl.inert = top === confirmSheet || !toastEl.classList.contains('show');
+  if (activeDialog && !activeDialog.classList.contains('show')) {
+    const opener = openers.get(activeDialog);
+    openers.delete(activeDialog);
+    // A render can have replaced the original trigger.
+    const key = opener && Object.keys(opener.dataset)[0];
+    const replacement = key && !opener.isConnected &&
+      [...document.querySelectorAll('[data-' + key + ']')].find((el) => el.dataset[key] === opener.dataset[key]);
+    const target = opener?.isConnected ? opener : replacement || top || $('settingsBtn');
+    target.focus({ preventScroll: true });
+  }
+  activeDialog = top;
+  if (top && !top.contains(document.activeElement) && !toastEl.contains(document.activeElement)) {
+    top.focus({ preventScroll: true });
+  }
 }
 const overlayWatcher = new MutationObserver(syncOverlays);
-document.querySelectorAll('.sheet, .modal').forEach((el) => overlayWatcher.observe(el, { attributes: true, attributeFilter: ['class'] }));
+for (const el of dialogs) {
+  el.tabIndex = -1;
+  el.inert = true;
+  overlayWatcher.observe(el, { attributes: true, attributeFilter: ['class'] });
+  if (el.id === 'habitSheet') overlayWatcher.observe($('habitSheetBody'), { childList: true });
+}
+document.addEventListener('keydown', (e) => {
+  if (!activeDialog) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (activeDialog === confirmSheet) closeConfirm(false);
+    else if (activeDialog === settingsModal) closeSettings();
+    else if (activeDialog === daySheet) closeSheets();
+    else habitsUI.closeSheet();
+  }
+  if (e.key !== 'Tab') return;
+  const controls = [...activeDialog.querySelectorAll('button, input, select, textarea, summary')]
+    .filter((el) => !el.disabled && el.getClientRects().length);
+  if (!toastEl.inert && $('undoBtn')) controls.push($('undoBtn'));
+  const i = controls.indexOf(document.activeElement);
+  if (i < 0 || (e.shiftKey ? i === 0 : i === controls.length - 1)) {
+    e.preventDefault();
+    controls[e.shiftKey ? controls.length - 1 : 0]?.focus();
+  }
+});
 
 /* ---------- undo + toast ---------- */
 let undoSnap = null;
@@ -92,7 +156,9 @@ let toastTimer = null;
 const toastEl = $('toast');
 
 function showToast(message, snap) {
+  if (snap && !saveBannerEl.hidden) message = 'Unsaved changes. Back up now.';
   undoSnap = snap || null;
+  toastEl.inert = confirmSheet.classList.contains('show');
   toastEl.innerHTML = '<span>' + escapeHtml(message) + '</span>' + (snap ? '<button type="button" id="undoBtn">Undo</button>' : '');
   toastEl.classList.toggle('attop', anyOverlayOpen());
   toastEl.classList.add('show');
@@ -103,18 +169,25 @@ function showToast(message, snap) {
 }
 function hideToast() {
   toastEl.classList.remove('show');
+  toastEl.inert = true;
   undoSnap = null;
 }
 function doUndo() {
   if (!undoSnap) return;
-  if (undoSnap.kind === 'state') state = clone(undoSnap.data);
+  if (undoSnap.kind === 'addedLog') state.habitLogs = state.habitLogs.filter((l) => l.id !== undoSnap.id);
+  else if (undoSnap.kind === 'state') state = clone(undoSnap.data);
   else state.sessions = clone(undoSnap.data);
-  undoSnap = null;
+  hideToast();
   save();
   render();
   if (settingsModal.classList.contains('show')) renderSettings();
   habitsUI.refreshSheet();
-  hideToast();
+  if (dayDate) {
+    const field = $('dayNote');
+    const draft = field && field.value !== field.defaultValue ? field.value : null;
+    renderDaySheet();
+    if (draft !== null) $('dayNote').value = draft;
+  }
 }
 const sessionsSnap = () => ({ kind: 'sessions', data: clone(state.sessions) });
 
@@ -250,8 +323,9 @@ function renderHistory() {
   const t = today();
   const rows = gridDates(t, 8);
   const months = monthSpan(rows, t);
-  $('histMonths').textContent = months.length === 1 ? months[0].long : months[0].short + ' – ' + months[months.length - 1].short;
-  $('count28').textContent = trainedDaysInLast(state.sessions, t, 28) + ' / 28 days';
+  const range = months.length === 1 ? months[0].long : months[0].short + ' – ' + months[months.length - 1].short;
+  $('histMonths').textContent = range + ' · 8 weeks';
+  $('count28').textContent = 'Last 28 days · ' + trainedDaysInLast(state.sessions, t, 28) + ' trained';
 
   const labels = gridLabels(state.categories.map((c) => c.name));
   let html = '';
@@ -424,6 +498,7 @@ function openSettings() {
   settingsModal.classList.add('show');
 }
 function closeSettings() {
+  $('gymCode').value = '';
   settingsOverlay.classList.remove('show');
   settingsModal.classList.remove('show');
   resetRestoreBox();
@@ -614,9 +689,13 @@ $('restoreBtn').addEventListener('click', () => restoreFile.click());
 restoreFile.addEventListener('change', async () => {
   const f = restoreFile.files && restoreFile.files[0];
   if (!f) return;
+  pendingRestore = null;
+  restoreActions.hidden = true;
+  restoreMsg.textContent = 'Reading backup…';
   restoreBox.hidden = false;
   let text;
   try { text = await f.text(); } catch (e) { text = ''; }
+  if (restoreFile.files[0] !== f) return;
   const res = validateBackup(text);
   const habitErr = res.ok ? validateHabitData(res.state) : null;
   if (habitErr) { res.ok = false; res.error = habitErr; }
@@ -626,6 +705,7 @@ restoreFile.addEventListener('change', async () => {
     restoreMsg.className = 'restoremsg error';
     restoreMsg.textContent = res.error + ' Nothing was changed.';
   } else {
+    normalizeHabits(res.state, genId);
     pendingRestore = res.state;
     restoreActions.hidden = false;
     restoreMsg.className = 'restoremsg';
@@ -641,7 +721,7 @@ $('restoreCancel').addEventListener('click', resetRestoreBox);
 // A backup made before habits existed has no `habits` field. Restoring it must not wipe them.
 const HABIT_KEYS = ['habits', 'habitLogs', 'sleepNights', 'goalYearStart'];
 function keepsCurrentHabits(incoming) {
-  return incoming.habits === undefined && Array.isArray(state.habits) && state.habits.length > 0;
+  return incoming.habits === undefined && HABIT_KEYS.some((k) => state[k] !== undefined);
 }
 const fullSummary = (st) => { const h = summarizeHabits(st); return summarizeState(st) + (h ? ' · ' + h : ''); };
 $('restoreConfirm').addEventListener('click', async () => {
@@ -651,33 +731,44 @@ $('restoreConfirm').addEventListener('click', async () => {
   const ok = await askConfirm('Replace your data?', 'Now: ' + fullSummary(state) + '. Backup: ' + fullSummary(incoming) + '.' + (keep ? ' Your current habits are kept.' : ''), 'Replace');
   if (!ok) return;
   const snap = { kind: 'state', data: clone(state) };
+  const candidate = { ...incoming };
+  if (keep) for (const k of HABIT_KEYS) if (state[k] !== undefined) candidate[k] = state[k];
+  // Write the main key before replacing either the live state or the last recovery copy.
   try {
-    const raw = localStorage.getItem(KEY);
-    localStorage.setItem(PRE_RESTORE_KEY, raw || JSON.stringify(state));
-  } catch (e) { /* best effort; in-session Undo still works */ }
-  state = {
-    schemaVersion: 1,
-    categories: incoming.categories,
-    sessions: incoming.sessions,
-    weights: incoming.weights || []
-  };
-  // keep any extra top-level fields the backup carried
-  for (const k of Object.keys(incoming)) if (!(k in state)) state[k] = incoming[k];
-  if (keep) for (const k of HABIT_KEYS) if (snap.data[k] !== undefined) state[k] = clone(snap.data[k]);
-  save();
+    localStorage.setItem(KEY, JSON.stringify(candidate));
+  } catch {
+    restoreMsg.className = 'restoremsg error';
+    restoreMsg.textContent = 'Restore failed. Your current data is unchanged. Free up storage and try again.';
+    return;
+  }
+  let recovered = true;
+  try { localStorage.setItem(PRE_RESTORE_KEY, JSON.stringify(state)); }
+  catch { recovered = false; }
+  state = candidate;
+  loadFailed = false;
+  saveBannerEl.hidden = true;
+  gymSync.changed();
+  saveBannerEl.querySelector('span').textContent = "Couldn't save. Back up now.";
+  habitsUI.hideDiscreet();
   resetRestoreBox();
   closeSettings();
   render();
-  showToast('Restored', snap);
+  showToast(recovered ? 'Restored' : 'Restored without a recovery copy', snap);
 });
 
 /* ---------- lifecycle ---------- */
 // Re-render on resume: fixes a stale view after PWA suspend or a midnight rollover.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    habitsUI.hideDiscreet();
+    return;
+  }
   if (document.visibilityState === 'visible') {
     render();
+    habitsUI.refreshSheet();
     if (dayDate && daySheet.classList.contains('show')) {
-      if (dayDate > today()) closeSheets(); else renderDaySheet();
+      if (dayDate > today()) closeSheets();
+      else $('dayTitle').textContent = formatDateNice(dayDate, today()); // keep the note draft intact
     }
     if (swReg) swReg.update().catch(() => {}); // iOS can keep a suspended app for days: look for a new version on resume
     reloadIfReady();
@@ -714,6 +805,7 @@ function reloadIfReady() {
 // prior data, and offers Undo. Sessions are untouched.
 const CATS_FLAG_KEY = 'trained.v1.cats-reset-2026-10-10';
 function migrateCategoriesOnce() {
+  if (loadFailed) return null;
   try { if (localStorage.getItem(CATS_FLAG_KEY)) return null; } catch (e) { return null; }
   const before = clone(state);
   const next = remapCategories(state.categories, ['Chest', 'Shoulders', 'Legs', 'Cardio', 'Back'], ['Push', 'Pull', 'Full Body'], genId);
@@ -741,6 +833,11 @@ const habitsUI = initHabits({
   openSettings
 });
 
+gymSync = initGymSync(() => {
+  if (loadFailed || !saveBannerEl.hidden) return null;
+  // A missing record must never replace the Sheet with the fallback defaults.
+  try { return localStorage.getItem(KEY) ? state : null; } catch { return null; }
+});
 render();
 if (catsBefore) showToast('Categories updated', { kind: 'state', data: catsBefore });
 
