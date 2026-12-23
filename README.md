@@ -18,7 +18,8 @@ logger: no sets, reps, exercise weights, plans, rest timer or weight tracking.
 - **Habit cards** (set up in settings; names stay on the phone). Each card is a
   solid colour block: big number, one context line, a gauge on the right, and an
   "On track" / "Behind" tag top-right when the habit has a goal. Gauge: arc =
-  progress, white needle = pace for today, black tick = goal.
+  progress, white needle = pace for today, black tick = goal (explained at the
+  bottom of the Weekly and Sleep sheets, not on the main screen).
   - **Quit**: days since the last slip, best run, % clean days this goal year.
     Past a year the number reads "1y 12 days". Tapping the card opens its detail;
     **"Log a slip" is a separate button with a confirm step**, so a mis-tap never
@@ -26,16 +27,21 @@ logger: no sets, reps, exercise weights, plans, rest timer or weight tracking.
   - **Limit**: uses in the last 12 months against a max (e.g. 3), days since the
     last one and when the oldest drops out. Same deliberate logging as Quit.
   - **Weekly** (runs): weeks hit out of weeks finished, against a goal of N of 52
-    weeks with N runs a week. **Tap the card = log a run today** with Undo; "..."
-    opens history, backdating and remove. A week counts as hit the moment it reaches its runs; a short week counts as missed once Sunday ends.
+    weeks with N runs a week. **Tap the card = log a run today** with Undo. If
+    a run was already logged by hand today, the tap opens the detail sheet instead,
+    where "Log a run today" adds a real second run. "..." opens the same sheet:
+    history, backdating and remove. A week counts as hit the moment it reaches its runs; a short week counts as missed once Sunday ends.
   - **Sleep**: % of nights at or over your hours this goal year, the last 30 days,
-    and nights with no data (left out of the %, and shown so gaps can't flatter it).
+    and nights with no data (left out of the %, and shown so gaps can't flatter it;
+    counted from the first night with data, and never today before it has synced).
     Tap for the last 7 nights with Good / Short overrides.
   - **Discreet**: a habit can be flagged discreet; it shows as one striped line
     until tapped, and hides again on the next app open.
 - **Sync from Health** (the circular-arrows button top-right): reads what the
   "Trained Sync" Shortcut copied to the clipboard (iOS asks to allow Paste) and
-  stores last night's time asleep plus any Watch runs. Re-syncing is harmless.
+  stores the last week of nights (time asleep) plus any Watch runs, so a missed
+  morning fills in at the next sync. Re-syncing is harmless, and a later sync never
+  lowers a night already stored.
 - **Goal year**: 52 weeks from a Monday you set in settings (defaults to the week
   you add your first habit), then it rolls on to the next 52 weeks.
 - **Gym strip**: one colour tile per category, stalest first, big days-since
@@ -43,14 +49,21 @@ logger: no sets, reps, exercise weights, plans, rest timer or weight tracking.
   **One entry per day**: logging onto a day with a different category asks first.
 - **History**: last 8 weeks of gym days as a Monday-first calendar. Tap any day to
   change its category, edit the note, remove it, or log onto it (this is also how
-  to backdate a gym session).
+  to backdate a gym session). Categories that share a first letter show two
+  letters ("Ch", "Ca").
 - **Undo** on every log, change, remove, override, sync and restore.
 - **Settings** (gear): habits (add, rename, colour, discreet, goals, reorder,
   delete), goal-year start, gym categories, **Back up** (JSON via the share sheet)
   and **Restore** (preview, confirm, replace; previous data stashed under
   `trained.v1.pre-restore`). Restoring a backup made before habits existed keeps
-  your current habits.
-- A red banner appears if the browser refuses to save.
+  your current habits. **Recovery copies** lists any safety copies the app made
+  (before a restore, before the category reset, or of data that would not load),
+  each with "Save copy" to export it as a file that Restore can read.
+- **Backup reminder**: one muted line at the top when there is data and the last
+  backup is over 30 days old, or there has never been one. Tap it to back up.
+- A red banner appears if the browser refuses to save; its button backs up directly.
+- **Updates**: the app looks for a new version each time it is opened or resumed and
+  reloads itself once when one is ready, waiting if a sheet, toast or field is in use.
 
 ## Health Shortcut ("Trained Sync")
 
@@ -59,7 +72,7 @@ apart from Safari's, so a Shortcut opening a URL never reaches the app. The
 Shortcut copies the data instead and the app pastes it on one tap.
 
 1. Shortcuts app, new Shortcut "Trained Sync".
-2. **Find Health Samples**: Type Sleep Analysis, Start Date is in the last 1 days,
+2. **Find Health Samples**: Type Sleep Analysis, Start Date is in the last 7 days,
    sort by Start Date, oldest first.
 3. **Repeat with Each** (Health Samples):
    - **Format Date**: Repeat Item → Start Date, ISO 8601, include time.
@@ -78,7 +91,8 @@ Rules the app applies: a sample starting 6pm to 2pm counts toward the night that
 ends that morning (2pm to 6pm starts are naps and don't count); time asleep =
 Core + Deep + REM (or "Asleep" if stages aren't split), never "In Bed"; if two
 sources wrote sleep the same night (Watch and iPhone), one is used, never both,
-and the one with real stages wins. Health runs under the Weekly habit's minimum
+and the one with real stages wins; a stored night only changes if the new total is
+higher (the oldest night in the window can arrive cut short). Health runs under the Weekly habit's minimum
 minutes are ignored; a manual tap and a Health run on the same day count once.
 
 ## Dev notes
@@ -95,7 +109,8 @@ minutes are ignored; a manual tap and a Health run on the same day count once.
   Only optional fields get added: `category.color`, `habits`, `habitLogs`,
   `sleepNights`, `goalYearStart`. `weights` from the old
   weight tab is kept in storage and in backups but never shown. Other keys:
-  `trained.v1.lastBackup`, `trained.v1.pre-restore`, `trained.v1.corrupt-backup`.
+  `trained.v1.lastBackup`, `trained.v1.pre-restore`, `trained.v1.pre-categories`,
+  `trained.v1.corrupt-backup`.
 - All dates are local dates (never UTC). Legacy days with several sessions show
   the last one; days-since still counts all of them.
 - Icons are generated by `../make_icons.py` (pure stdlib, no PIL).
