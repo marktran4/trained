@@ -117,9 +117,15 @@ export function rateStats(nights, today, gy, target) {
       const r = nightResult(byDate.get(addDays(from, i)), minMin);
       if (r) { known++; if (r === 'good') good++; }
     }
-    return known ? Math.round(good / known * 100) : null;
+    return known ? good * 100 / known : null;
   };
-  const yearPct = gy && !gy.before ? window(gy.start, gy.elapsed) : null;
+  // Use exact rates for status. Show an extra decimal only at the goal boundary.
+  const displayRate = (rate) => {
+    if (rate == null) return null;
+    if (rate < t.ratePct && Math.round(rate) === t.ratePct) return Math.floor(rate * 10) / 10;
+    return Math.round(rate);
+  };
+  const yearRate = gy && !gy.before ? window(gy.start, gy.elapsed) : null;
   // Gaps count from the first night with any data (never before the goal year), and today
   // isn't a gap until it's over: the morning sync may not have run yet.
   let nodata = 0;
@@ -130,9 +136,9 @@ export function rateStats(nights, today, gy, target) {
   const d30Pct = window(addDays(today, -29), 30);
   const lastNight = byDate.get(today) || null;
   return {
-    pct: yearPct, nodata, d30: d30Pct,
+    pct: displayRate(yearRate), nodata, d30: displayRate(d30Pct),
     last: lastNight, lastResult: nightResult(lastNight, minMin),
-    ok: yearPct == null ? null : yearPct >= t.ratePct,
+    ok: yearRate == null ? null : yearRate >= t.ratePct,
     minMinutes: minMin, ratePct: t.ratePct
   };
 }
@@ -170,19 +176,30 @@ export function sleepStage(v) {
   return null;
 }
 
+// Count only the union of intervals within a single source and night.
+function coveredMinutes(intervals) {
+  let total = 0, until = -Infinity;
+  for (const [start, end] of intervals.sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, end - Math.max(start, until));
+    until = Math.max(until, end);
+  }
+  return total / 60000;
+}
+
 // Returns { nights: [{date, asleepMin, source, hasStages}], runs: [{date, minutes, ext}], samples, ignored }.
 // Night = the date you wake: a sample starting 6pm..2pm belongs to the night ending that
 // morning; samples starting 2pm..6pm are naps and don't count.
 export function parseHealthPayload(raw) {
   const out = { nights: [], runs: [], samples: 0, ignored: 0 };
   if (typeof raw !== 'string') return out;
-  const per = new Map(); // date -> source -> {stages:min, unspecified:min}
+  const per = new Map(); // date -> source -> stage and unspecified intervals
   for (const line of raw.split(/;;|\r?\n/).map((l) => l.trim()).filter(Boolean)) {
     const p = line.split('|').map((x) => x.trim());
     if (p.length < 2) { out.ignored++; continue; }
     const start = toDateTime(p[1]), end = toDateTime(p[2]);
-    let min = start && end ? (end - start) / 60000 : durationMinutes(p[3]);
+    const min = start && end ? (end - start) / 60000 : durationMinutes(p[3]);
     const source = p[4] || 'Health';
+    if (min != null && (!Number.isFinite(min) || min <= 0 || min > 1440)) { out.ignored++; continue; }
     if (/^run(ning)?$/i.test(p[0])) {
       if (!start) { out.ignored++; continue; }
       out.samples++;
@@ -198,19 +215,20 @@ export function parseHealthPayload(raw) {
     const date = toLocalDate(new Date(start.getTime() + 6 * 3600000));
     if (!per.has(date)) per.set(date, new Map());
     const bySrc = per.get(date);
-    if (!bySrc.has(source)) bySrc.set(source, { stages: 0, unspecified: 0 });
-    bySrc.get(source)[st === 'asleep' ? 'unspecified' : 'stages'] += min;
+    if (!bySrc.has(source)) bySrc.set(source, { stages: [], unspecified: [] });
+    bySrc.get(source)[st === 'asleep' ? 'unspecified' : 'stages'].push([+start, +start + min * 60000]);
   }
   for (const [date, bySrc] of per) {
     // One source per night, never a sum (Watch + iPhone would double-count).
     // A source with real stages wins; within a source, stages replace "unspecified".
     let best = null;
     for (const [source, v] of bySrc) {
-      const hasStages = v.stages > 0;
-      const total = hasStages ? v.stages : v.unspecified;
+      const hasStages = v.stages.length > 0;
+      const total = coveredMinutes(hasStages ? v.stages : v.unspecified);
+      if (total > 1440) continue;
       if (!best || (hasStages && !best.hasStages) || (hasStages === best.hasStages && total > best.asleepMin)) best = { date, asleepMin: Math.round(total), source, hasStages };
     }
-    out.nights.push(best);
+    if (best) out.nights.push(best);
   }
   out.nights.sort((a, b) => (a.date < b.date ? -1 : 1));
   return out;
@@ -219,7 +237,7 @@ export function parseHealthPayload(raw) {
 // Merge parsed Health data into copies of the lists. Idempotent: re-syncing the same
 // payload changes nothing. Overrides survive; manual runs are kept. A stored night only
 // ever goes up: the oldest night in a payload can be cut off to its last few minutes.
-export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, makeId) {
+export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, makeId, ignoredRuns = []) {
   const nights = sleepNights.map((n) => Object.assign({}, n));
   const logs = habitLogs.slice();
   let nightsChanged = 0, runsAdded = 0;
@@ -232,7 +250,7 @@ export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, m
   }
   if (runHabitId) {
     for (const r of parsed.runs) {
-      if (r.date > today) continue;
+      if (r.date > today || ignoredRuns.includes(r.ext)) continue;
       if (logs.some((l) => l.habitId === runHabitId && l.ext === r.ext)) continue;
       const log = { id: makeId(), habitId: runHabitId, date: r.date, source: 'health', ext: r.ext };
       if (r.minutes != null) log.minutes = r.minutes;
@@ -246,24 +264,83 @@ export function applyHealth(parsed, sleepNights, habitLogs, runHabitId, today, m
 /* ---------- display helpers ---------- */
 // Past a year: "1y 12" (the unit line adds "days").
 export function yearsDays(n) { return n >= 365 ? Math.floor(n / 365) + 'y ' + (n % 365) : String(n); }
-export function hoursText(min) { return (Math.round(min / 6) / 10).toFixed(1) + 'h'; }
+export function hoursText(min) {
+  const minutes = Math.round(min);
+  return Math.floor(minutes / 60) + 'h' + (minutes % 60 ? ' ' + (minutes % 60) + 'm' : '');
+}
+
+export function logPreview(type, dates, date, today, gy, target) {
+  const next = [...dates, date];
+  if (type === 'limit') {
+    const s = limitStats(next, today, target);
+    return 'After logging, ' + s.used + ' of ' + s.max + ' used in the last 12 months.';
+  }
+  const s = abstainStats(next, today, gy);
+  return 'After logging, ' + s.since + (s.since === 1 ? ' day' : ' days') + ' clean' +
+    (s.cleanPct == null ? '' : ' · ' + s.cleanPct + '% clean this goal year') + '.';
+}
 
 /* ---------- validation (backup / restore) ---------- */
+// Share bounds between the settings controls and imports.
+export const TARGET_RULES = {
+  max: [0, 50], windowDays: [365, 365], perWeek: [1, 14], weeksPerYear: [1, 52],
+  minMinutes: [0, 120], minHours: [4, 12, 0.25], ratePct: [1, 100]
+};
+
+export function validTarget(key, value) {
+  const [min, max, step = 1] = TARGET_RULES[key];
+  return Number.isFinite(value) && value >= min && value <= max && Number.isInteger(value / step);
+}
+
+// Older backups may predate colours or log IDs. Fill them once, before rendering.
+export function normalizeHabits(data, makeId) {
+  (data.habits || []).forEach((h, i) => {
+    if (!isHexColor(h.color)) h.color = HABIT_PALETTE[i % HABIT_PALETTE.length];
+    for (const [key, fallback] of Object.entries(DEFAULT_TARGETS[h.type] || {})) {
+      if (h.target?.[key] !== undefined && !validTarget(key, h.target[key])) {
+        h.target = { ...h.target, [key]: fallback };
+      }
+    }
+  });
+  for (const log of data.habitLogs || []) if (!log.id) log.id = makeId();
+}
+
 export function validateHabitData(data) {
+  const habitIds = new Set(), logIds = new Set(), nightDates = new Set();
   if (data.habits !== undefined) {
     if (!Array.isArray(data.habits)) return 'Backup has a malformed habits list.';
     for (const h of data.habits) {
       if (!h || typeof h.id !== 'string' || !h.id || typeof h.name !== 'string' || !HABIT_TYPES.includes(h.type)) return 'Backup has a habit without an id, name or type.';
+      if (habitIds.has(h.id) || h.id === '__sleep') return 'Backup has a duplicate or reserved habit ID.';
+      habitIds.add(h.id);
+      if (h.ignoredRuns !== undefined && (!Array.isArray(h.ignoredRuns) || h.ignoredRuns.some((id) => typeof id !== 'string'))) return 'Invalid list of ignored runs.';
+      if (h.target != null) {
+        if (typeof h.target !== 'object' || Array.isArray(h.target)) return 'Invalid habit target.';
+        for (const key of Object.keys(DEFAULT_TARGETS[h.type] || {})) {
+          if (h.target[key] !== undefined && !validTarget(key, h.target[key])) return 'Invalid habit target (' + key + ').';
+        }
+      }
       if (h.color !== undefined && !isHexColor(h.color)) return 'Backup has a habit with a bad colour.';
     }
   }
   if (data.habitLogs !== undefined) {
     if (!Array.isArray(data.habitLogs)) return 'Backup has a malformed habit log.';
-    for (const l of data.habitLogs) if (!l || typeof l.habitId !== 'string' || !isValidDate(l.date)) return 'Backup has a habit log entry with a bad date.';
+    for (const l of data.habitLogs) {
+      if (!l || typeof l.habitId !== 'string' || !isValidDate(l.date)) return 'Backup has a habit log entry with a bad date.';
+      if (l.id !== undefined && (!l.id || typeof l.id !== 'string' || logIds.has(l.id))) return 'Duplicate or invalid log ID.';
+      if (l.id) logIds.add(l.id);
+      if (l.minutes != null && (!Number.isFinite(l.minutes) || l.minutes < 0 || l.minutes > 1440)) return 'Invalid run duration.';
+      if (l.ext != null && typeof l.ext !== 'string') return 'Invalid workout ID.';
+    }
   }
   if (data.sleepNights !== undefined) {
     if (!Array.isArray(data.sleepNights)) return 'Backup has a malformed sleep list.';
-    for (const n of data.sleepNights) if (!n || !isValidDate(n.date)) return 'Backup has a sleep night with a bad date.';
+    for (const n of data.sleepNights) {
+      if (!n || !isValidDate(n.date) || nightDates.has(n.date)) return 'Invalid or duplicate sleep date.';
+      nightDates.add(n.date);
+      if (n.asleepMin != null && (!Number.isFinite(n.asleepMin) || n.asleepMin < 0 || n.asleepMin > 1440)) return 'Invalid sleep duration.';
+      if (n.override != null && !['good', 'short'].includes(n.override)) return 'Invalid sleep override.';
+    }
   }
   if (data.goalYearStart !== undefined && data.goalYearStart !== null && !isValidDate(data.goalYearStart)) return 'Backup has a bad goal-year start.';
   return null;
@@ -271,8 +348,8 @@ export function validateHabitData(data) {
 
 export function summarizeHabits(st) {
   const n = Array.isArray(st.habits) ? st.habits.length : 0;
-  if (!n) return '';
   const logs = Array.isArray(st.habitLogs) ? st.habitLogs.length : 0;
   const nights = Array.isArray(st.sleepNights) ? st.sleepNights.length : 0;
+  if (!n && !logs && !nights) return '';
   return n + ' habit' + (n === 1 ? '' : 's') + ', ' + logs + ' habit log' + (logs === 1 ? '' : 's') + ', ' + nights + ' night' + (nights === 1 ? '' : 's');
 }
