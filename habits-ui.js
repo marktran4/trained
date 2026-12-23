@@ -10,6 +10,7 @@ import { PALETTE } from './logic.js';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const dayMonth = (d) => { const x = parseDate(d); return x.getDate() + ' ' + MONTHS[x.getMonth()]; };
+const dayMonthYear = (d) => dayMonth(d) + ' ' + parseDate(d).getFullYear();
 const wdDayMonth = (d) => WD[parseDate(d).getDay()] + ' ' + dayMonth(d);
 const MAX_HABITS = 8;
 const INK = '#0b0b0b', NEEDLE = '#ffffff', TRACK = 'rgba(11,11,11,.18)', MINOR = 'rgba(11,11,11,.4)';
@@ -21,6 +22,7 @@ export function initHabits(ctx) {
   const sheet = $('habitSheet'), sheetBody = $('habitSheetBody'), overlay = $('habitOverlay');
   const revealed = new Set(); // discreet habits shown this session only
   let sheetFor = null, sheetStep = 'main';
+  let syncing = false; // waiting on the iOS Paste prompt
 
   /* ---------- state access ---------- */
   const st = () => getState();
@@ -75,7 +77,7 @@ export function initHabits(ctx) {
     if (h.type === 'limit') {
       const s = limitStats(dates, t, tg);
       const ctx = 'Last 12 months' + (s.since != null ? ' · ' + s.since + 'd since' : '') + (s.nextFree ? ' · frees up ' + dayMonth(s.nextFree) : '');
-      return { ok: s.ok, num: String(s.used), unit: 'of ' + s.max + '<br>used', ctx, gauge: gauge({ segs: { n: Math.min(Math.max(s.max, 1), 8), on: Math.min(s.used, s.max) } }), dcap: '12 months' };
+      return { ok: s.ok, num: String(s.used), unit: 'of ' + s.max + '<br>used', ctx, gauge: gauge({ segs: { n: Math.min(Math.max(s.max, 1), 8), on: Math.min(s.used, Math.max(s.max, 1)) } }), dcap: '12 months' };
     }
     if (h.type === 'frequency') {
       const s = frequencyStats(logsFor(h.id), t, g, tg);
@@ -120,7 +122,7 @@ export function initHabits(ctx) {
         '<div class="htop"><span class="hlabel">' + name + '</span><span class="hright">' + more + tag + '</span></div>' +
         '<div class="hbody"><div class="hleft"><div class="hnum">' + m.num + '<small>' + m.unit + '</small></div><div class="hctx">' + m.ctx + '</div></div>' +
         '<div class="hdial">' + m.gauge + '<div class="hdcap">' + m.dcap + '</div></div></div></div>';
-    }).join('') + '<div class="hlegend"><span><i class="arc"></i>arc = progress</span><span><i class="needle"></i>white = pace for today</span><span><i class="goal"></i>black tick = goal</span></div>';
+    }).join('');
   }
 
   function activate(el) {
@@ -129,7 +131,9 @@ export function initHabits(ctx) {
     if (el.dataset.more) { openSheet(el.dataset.more, 'main'); return; }
     const h = habitById(el.dataset.habit);
     if (!h) return;
-    if (h.type === 'frequency') logRun(h, today());
+    // One tap logs a run, once: a second tap the same day opens the sheet, where a real second run can be added.
+    const t = today();
+    if (h.type === 'frequency' && !logsFor(h.id).some((l) => l.date === t && l.source !== 'health')) logRun(h, t);
     else openSheet(h.id, 'main');
   }
   habitsEl.addEventListener('click', (e) => {
@@ -222,7 +226,8 @@ export function initHabits(ctx) {
       } else {
         html += '<ul class="hstats"><li><b>' + s.thisWeek + ' of ' + s.perWeek + '</b> this week</li>' +
           (g && !g.before ? '<li>' + s.weeksHit + ' of ' + s.weeksCounted + ' weeks hit · pace needs ' + s.paceNeed + ' · goal ' + s.weeksPerYear + ' of 52</li><li>Still reachable: up to ' + s.maxPossible + '</li>' : '') + '</ul>' +
-          btn('runtoday', 'Log a run today', 'wide primary') + btn('date', 'Log a run on an earlier day', 'wide') + recentList(h, 8) + btn('close', 'Close', 'wide ghost');
+          btn('runtoday', 'Log a run today', 'wide primary') + btn('date', 'Log a run on an earlier day', 'wide') + recentList(h, 8) +
+          '<p class="gaugekey">arc = weeks hit, white needle = pace for today, black tick = goal</p>' + btn('close', 'Close', 'wide ghost');
       }
     }
     sheetBody.innerHTML = html;
@@ -249,7 +254,8 @@ export function initHabits(ctx) {
         '<button type="button" data-act="ov" data-date="' + d + '" data-v="short"' + (ov === 'short' ? ' class="on"' : '') + '>Short</button>' +
         (ov ? '<button type="button" data-act="ov" data-date="' + d + '" data-v="">Clear</button>' : '') + '</span></div>';
     }
-    html += '</div><details class="howto"><summary>Set up the Health Shortcut</summary>' + SHORTCUT_HELP + '</details>' + btn('close', 'Close', 'wide ghost');
+    html += '</div><details class="howto"><summary>Set up the Health Shortcut</summary>' + SHORTCUT_HELP + '</details>' +
+      '<p class="gaugekey">arc = % of nights, black tick = goal</p>' + btn('close', 'Close', 'wide ghost');
     sheetBody.innerHTML = html;
   }
 
@@ -324,7 +330,8 @@ export function initHabits(ctx) {
   }
   function syncFromClipboard() {
     if (!navigator.clipboard || !navigator.clipboard.readText) return showPasteBox();
-    navigator.clipboard.readText().then((text) => { if (!ingest(text || '')) { /* toast already explains */ } }).catch(showPasteBox);
+    syncing = true;
+    navigator.clipboard.readText().then((text) => { if (!ingest(text || '')) { /* toast already explains */ } }).catch(showPasteBox).finally(() => { syncing = false; });
   }
   function openSleep() {
     const h = habits().find((x) => x.type === 'rate');
@@ -371,7 +378,7 @@ export function initHabits(ctx) {
     $('addHabit').disabled = full; $('newHabitName').disabled = full;
     $('goalStart').value = st().goalYearStart || '';
     const g = gy();
-    $('goalNote').textContent = g ? 'Goal year ' + (g.yearNumber > 1 ? g.yearNumber + ' ' : '') + 'runs ' + dayMonth(g.start) + ' to ' + dayMonth(g.end) + '.' : 'Set when you add your first habit.';
+    $('goalNote').textContent = g ? 'Goal year ' + (g.yearNumber > 1 ? g.yearNumber + ' ' : '') + 'runs ' + dayMonthYear(g.start) + ' to ' + dayMonthYear(g.end) + '.' : 'Set when you add your first habit.';
   }
 
   listEl.addEventListener('change', (e) => {
@@ -451,6 +458,7 @@ export function initHabits(ctx) {
   return {
     render,
     renderSettings,
+    isSyncing: () => syncing,
     refreshSheet() { if (sheet.classList.contains('show')) renderSheet(); }
   };
 }
@@ -458,7 +466,7 @@ export function initHabits(ctx) {
 const SHORTCUT_HELP =
   '<ol class="howtolist">' +
   '<li>Shortcuts app, new Shortcut "Trained Sync".</li>' +
-  '<li><b>Find Health Samples</b>: Type Sleep Analysis, Start Date is in the last 1 days, sort Start Date oldest first.</li>' +
+  '<li><b>Find Health Samples</b>: Type Sleep Analysis, Start Date is in the last 7 days, sort Start Date oldest first. (A week, so a missed morning fills in at the next sync.)</li>' +
   '<li><b>Repeat with Each</b>: two <b>Format Date</b> actions (Repeat Item → Start Date, then End Date; ISO 8601, include time), then <b>Text</b>: <code>Value|Start|End|Duration|Source</code> using the Repeat Item properties and the two dates. Then <b>Add to Variable</b> "Lines".</li>' +
   '<li><b>Find Workouts</b>: Type Running, Start Date in the last 7 days. <b>Repeat with Each</b> the same way, but the Text starts with <code>RUN|</code> instead of the Value. Add to Variable "Lines".</li>' +
   '<li><b>Combine Text</b>: Lines, Custom separator <code>;;</code>. <b>Copy to Clipboard</b>.</li>' +
